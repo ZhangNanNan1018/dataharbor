@@ -126,6 +126,7 @@ export function CommandPalette() {
 
   const commands = useMemo<Entry[]>(() => {
     const toolGroups: Record<string, string> = {
+      settings: "工作区",
       builder: "查询",
       designer: "结构",
       er: "结构",

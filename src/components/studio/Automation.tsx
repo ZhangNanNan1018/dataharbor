@@ -83,7 +83,7 @@ export function Jobs() {
 
   return (
     <div className="xb-panel space-y-3 overflow-auto p-3">
-      <Alert type="info" showIcon message="窗口关闭后会留在托盘里继续每 15 秒检查。系统计划任务通过 --run-jobs 执行到期任务。新建或导入任务先保持暂停，查看连接、SQL 和输出路径后再明确启用。邮件走你自己的 SMTP。" />
+      <Alert type="info" showIcon message="客户端运行时每 15 秒检查到期任务，最小化到托盘后会继续检查。退出客户端后，已安装的系统计划任务仍可独立执行。新建或导入的任务默认暂停，请核对连接、SQL 和输出路径后再启用。邮件通过已配置的 SMTP 服务发送。" />
       <Space wrap>
         <Button disabled={!!busy} onClick={() => edit(newJob())}>新建任务</Button>
         <Button disabled={!!busy} loading={busy === "reload"} onClick={() => void run("reload", reload)}>刷新任务</Button>

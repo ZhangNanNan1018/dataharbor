@@ -6,6 +6,7 @@ export interface PlaceholderSpec {
 }
 
 export const PLACEHOLDERS: Record<string, PlaceholderSpec> = {
+  settings: { id: "settings", title: "设置", summary: "", points: [] },
   builder: { id: "builder", title: "查询构建器", summary: "", points: [] },
   designer: { id: "designer", title: "对象设计器", summary: "", points: [] },
   er: { id: "er", title: "ER 图", summary: "", points: [] },

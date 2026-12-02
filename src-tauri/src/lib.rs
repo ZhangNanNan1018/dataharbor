@@ -1,3 +1,4 @@
+mod background;
 mod catalogdiff;
 mod capabilities;
 #[cfg(test)]
@@ -34,6 +35,7 @@ mod tunnel;
 mod server_tests;
 
 use commands::{
+    close_preference, save_close_preference,
     compare_database, database_diff_page, apply_database_sync, release_sync_preview,
     create_operation, operation_status, cancel_operation, release_operation, reconnect_query_session, close_query_session, list_run_history,
     ai_ask, ai_settings, analyze_schema, app_info, backup_sql, bind_sql, commit_changes, connect,
@@ -51,10 +53,9 @@ use commands::{
 };
 use tauri::Manager;
 use state::AppState;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-static TRAY_READY: AtomicBool = AtomicBool::new(false);
+const MAIN_TRAY_ID: &str = "main";
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -88,6 +89,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             create_operation, operation_status, cancel_operation, release_operation, reconnect_query_session, close_query_session, list_run_history,
             app_info,
+            close_preference,
+            save_close_preference,
             list_connections,
             save_connection,
             edit_connection_group,
@@ -175,8 +178,6 @@ pub fn run() {
         .setup(|app| {
             if let Err(err) = install_tray(app.handle()) {
                 eprintln!("托盘没有挂上: {err}");
-            } else {
-                TRAY_READY.store(true, Ordering::Relaxed);
             }
             let handle = app.handle().clone();
             std::thread::spawn(move || loop {
@@ -190,20 +191,17 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if !TRAY_READY.load(Ordering::Relaxed) {
+                if window.label() != "main" {
                     return;
                 }
-                let keep = window
-                    .state::<AppState>()
-                    .config_dir()
-                    .join("background.json");
-                let pause = std::fs::read_to_string(keep)
-                    .map(|text| text.contains("\"keepAlive\":false") || text.contains("\"keepAlive\": false"))
-                    .unwrap_or(false);
-                if !pause {
-                    api.prevent_close();
-                    let _ = window.hide();
+                let state = window.state::<AppState>();
+                let tray_available = window.app_handle().tray_by_id(MAIN_TRAY_ID).is_some();
+                let preference = background::read(state.config_dir(), tray_available);
+                api.prevent_close();
+                if preference.keep_alive && window.hide().is_ok() {
+                    return;
                 }
+                window.app_handle().exit(0);
             }
         })
         .run(tauri::generate_context!())
@@ -221,7 +219,7 @@ fn install_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "显示 DataHarbor", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show, &quit])?;
-    TrayIconBuilder::new()
+    TrayIconBuilder::with_id(MAIN_TRAY_ID)
         .icon(tauri::include_image!("./icons/tray.png"))
         .menu(&menu)
         .tooltip("DataHarbor")
@@ -229,6 +227,7 @@ fn install_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
             "show" => {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.show();
+                    let _ = window.unminimize();
                     let _ = window.set_focus();
                 }
             }

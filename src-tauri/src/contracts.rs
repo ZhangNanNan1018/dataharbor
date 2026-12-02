@@ -42,6 +42,7 @@ fn typescript_contracts_match_rust() {
     emit!(crate::models::ExportResult);
     emit!(crate::models::ImportResult);
     emit!(crate::models::AppInfo);
+    emit!(crate::background::ClosePreference);
     emit!(crate::studio::types::SqlText);
     emit!(crate::studio::types::ParamBind);
     emit!(crate::studio::types::BindRequest);

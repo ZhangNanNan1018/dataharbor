@@ -1,8 +1,10 @@
-import { Database, Info, Moon, Search, Sun } from "lucide-react";
+import { Database, Info, Moon, Search, Settings, Sun } from "lucide-react";
 import { Dropdown } from "antd";
 import { themeOptions, useUiStore } from "../stores/useUiStore";
+import { useTabStore } from "../stores/useTabStore";
 
 export function ActivityBar() {
+  const openPlaceholder = useTabStore((state) => state.openPlaceholder);
   const theme = useUiStore((state) => state.theme);
   const preference = useUiStore((state) => state.themePreference);
   const setTheme = useUiStore((state) => state.setTheme);
@@ -20,6 +22,9 @@ export function ActivityBar() {
         <Search size={18} />
       </button>
       <div className="xb-activity-spacer" />
+      <button type="button" onClick={() => openPlaceholder("settings")} title="设置" aria-label="设置">
+        <Settings size={18} />
+      </button>
       <Dropdown trigger={["click"]} placement="topLeft" menu={{
         selectable: true, selectedKeys: [preference],
         items: themeOptions.map(option => ({ ...option, onClick: () => setTheme(option.key) })),

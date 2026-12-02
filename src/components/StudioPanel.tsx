@@ -2,6 +2,7 @@ import { Alert } from "antd";
 import { lazy, Suspense } from "react";
 import type { PlaceholderTab } from "../types";
 import { StudioSeedContext } from "./studio/shared";
+import { SettingsPanel } from "./SettingsPanel";
 
 const QueryBuilder = lazy(() => import("./studio/QueryDesign").then((module) => ({ default: module.QueryBuilder })));
 const Designer = lazy(() => import("./studio/QueryDesign").then((module) => ({ default: module.Designer })));
@@ -32,6 +33,8 @@ export function StudioPanel({ tab }: { tab: PlaceholderTab }) {
 
 function renderTool(feature: string) {
   switch (feature) {
+    case "settings":
+      return <SettingsPanel />;
     case "builder":
       return <QueryBuilder />;
     case "designer":

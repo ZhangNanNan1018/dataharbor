@@ -1,5 +1,6 @@
 use tauri::Manager;
 
+use crate::background::{self, ClosePreference};
 use crate::data::fetch_rows as load_rows;
 use crate::error::AppResult;
 use crate::models::{
@@ -43,6 +44,24 @@ async fn run_operation<T: Send + 'static>(
     .await;
     operation.finish(&result);
     result
+}
+
+#[tauri::command]
+pub fn close_preference(app: tauri::AppHandle) -> ClosePreference {
+    let tray_available = app.tray_by_id(crate::MAIN_TRAY_ID).is_some();
+    background::read(app.state::<AppState>().config_dir(), tray_available)
+}
+
+#[tauri::command]
+pub async fn save_close_preference(
+    app: tauri::AppHandle,
+    keep_alive: bool,
+) -> AppResult<ClosePreference> {
+    run_blocking(move || {
+        let tray_available = app.tray_by_id(crate::MAIN_TRAY_ID).is_some();
+        background::save(app.state::<AppState>().config_dir(), keep_alive, tray_available)
+    })
+    .await
 }
 
 #[tauri::command]

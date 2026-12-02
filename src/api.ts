@@ -1,6 +1,7 @@
 import type { CommandName, CommitRequest, ExportTableRequest, ExportSqlRequest, ImportCsvRequest, ExecuteSqlRequest, RunRecord, AiAskRequest, AiSettingsPublic as AiSettings, AiSettingsRequest, BackupRequest, Dashboard, DataModel, DebugCell, DebugReport, DebugSnapshot, DiffResult, ErGraph, Favorite, FileExportResult, ForeignKeyRef, GridResult, Job, MailSettings, ObjectRef, OperationSnapshot, PairRequest, PlanNode, RestoreRequest, Snippet, SyncResult, SyncStatement } from "./generated/contracts";
 export type { RunRecord, AiAskRequest, AiSettings, AiSettingsRequest, BackupRequest, Dashboard, DataModel, DebugCell, DebugReport, DebugSnapshot, DiffResult, ErGraph, Favorite, FileExportResult, ForeignKeyRef, GridResult, Job, MailSettings, ObjectRef, OperationSnapshot, PairRequest, PlanNode, RestoreRequest, Snippet, SyncResult, SyncStatement };
 import { invoke } from "@tauri-apps/api/core";
+import type { ClosePreference } from "./generated/contracts";
 import type { GroupEdit, DatabaseSyncRequest, DatabaseComparison, TableSelection, TableOutcome, SyncMode, RowDifference } from "./generated/contracts";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
@@ -57,6 +58,9 @@ export const api = {
   cancelOperation: (id: string) => call<OperationSnapshot>("cancel_operation", { id }),
   releaseOperation: (id: string) => call<void>("release_operation", { id }),
   appInfo: () => call<AppInfo>("app_info"),
+  closePreference: () => call<ClosePreference>("close_preference"),
+  saveClosePreference: (keepAlive: boolean) =>
+    call<ClosePreference>("save_close_preference", { keepAlive }),
   listConnections: () => call<ConnectionPublic[]>("list_connections"),
   editConnectionGroup: (path: string, edit: GroupEdit) =>
     call<Record<string, string>>("edit_connection_group", { path, edit }),
