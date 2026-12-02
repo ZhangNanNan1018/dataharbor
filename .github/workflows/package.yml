@@ -1,7 +1,12 @@
-name: Build preview installers
+name: Build installers
 
 on:
   workflow_dispatch:
+    inputs:
+      draft_release:
+        description: Create a GitHub Release draft with the installers
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -46,3 +51,50 @@ jobs:
           path: src-tauri/target/release/bundle/**
           if-no-files-found: error
           retention-days: 14
+
+  release:
+    if: inputs.draft_release
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: dataharbor-release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: DataHarbor-preview-*
+          path: installers
+      - name: Attach installers to the version's draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v$(jq -er '.version' src-tauri/tauri.conf.json)"
+          existing_commit=$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}" || true)
+          if [[ -n "$existing_commit" && "$existing_commit" != "$GITHUB_SHA" ]]; then
+            echo "::error::Tag $tag already points to a different commit."
+            exit 1
+          fi
+
+          shopt -s nullglob
+          windows=(installers/*-Windows-*/nsis/*.exe installers/*-Windows-*/msi/*.msi)
+          macos=(installers/*-macOS-*/dmg/*.dmg)
+          linux=(installers/*-Linux-*/deb/*.deb installers/*-Linux-*/appimage/*.AppImage installers/*-Linux-*/rpm/*.rpm)
+          if (( ${#windows[@]} == 0 || ${#macos[@]} == 0 || ${#linux[@]} == 0 )); then
+            echo "::error::Expected at least one installer from each platform."
+            exit 1
+          fi
+
+          if metadata=$(gh release view "$tag" --json isDraft,targetCommitish); then
+            if ! jq -e --arg sha "$GITHUB_SHA" '.isDraft and .targetCommitish == $sha' <<< "$metadata"; then
+              echo "::error::Release $tag already exists and is published or targets a different commit."
+              exit 1
+            fi
+          else
+            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "DataHarbor $tag" --generate-notes
+          fi
+          gh release upload "$tag" "${windows[@]}" "${macos[@]}" "${linux[@]}" --clobber
