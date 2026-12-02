@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 mod semantics;
 
 #[derive(Clone, Copy)]
-pub(super) enum Side {
+pub(in crate::studio::sync) enum Side {
     Source,
     Target,
 }
@@ -36,14 +36,14 @@ impl Drop for Directory {
     }
 }
 
-pub(super) struct Stage {
+pub(in crate::studio::sync) struct Stage {
     // Field order closes SQLite before removing its directory on Windows.
     db: Connection,
-    _directory: Directory,
-    pub(super) max_batch: usize,
+    directory: std::sync::Arc<Directory>,
+    pub(in crate::studio::sync) max_batch: usize,
 }
 
-pub(super) struct Relation<'a> {
+pub(in crate::studio::sync) struct Relation<'a> {
     pub database: &'a str,
     pub schema: &'a str,
     pub table: &'a str,
@@ -51,8 +51,31 @@ pub(super) struct Relation<'a> {
     pub canonical_keys: &'a [String],
 }
 
+// A database preview can contain thousands of tables. Hold a directory lease
+// while the result is open, and open a SQLite handle only for the active table.
+pub(in crate::studio::sync) struct ArchivedStage(std::sync::Arc<Directory>);
+
+impl ArchivedStage {
+    pub(in crate::studio::sync) fn open(&self) -> AppResult<Stage> {
+        let db = Connection::open_with_flags(
+            self.0 .0.join("stage.sqlite"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .map_err(db_error)?;
+        Ok(Stage {
+            db,
+            directory: self.0.clone(),
+            max_batch: 0,
+        })
+    }
+}
+
 impl Stage {
-    pub(super) fn new(config: &Path) -> AppResult<Self> {
+    pub(in crate::studio::sync) fn archive(self) -> ArchivedStage {
+        ArchivedStage(self.directory)
+    }
+
+    pub(in crate::studio::sync) fn new(config: &Path) -> AppResult<Self> {
         let parent = config.join("operations");
         fs::create_dir_all(&parent).map_err(db_error)?;
         let directory = parent.join(format!("sync-{}", uuid::Uuid::new_v4()));
@@ -78,15 +101,15 @@ impl Stage {
         db.execute_batch("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA cache_size=-4096; PRAGMA mmap_size=0; PRAGMA temp_store=MEMORY;
             CREATE TABLE source_rows(key TEXT PRIMARY KEY, row_json TEXT NOT NULL) WITHOUT ROWID;
             CREATE TABLE target_rows(key TEXT PRIMARY KEY, row_json TEXT NOT NULL) WITHOUT ROWID;
-            CREATE TABLE changes(id INTEGER PRIMARY KEY, change_json TEXT NOT NULL);").map_err(db_error)?;
+            CREATE TABLE changes(id INTEGER PRIMARY KEY, row_key TEXT NOT NULL, change_json TEXT NOT NULL);").map_err(db_error)?;
         Ok(Self {
             db,
-            _directory: cleanup,
+            directory: std::sync::Arc::new(cleanup),
             max_batch: 0,
         })
     }
 
-    pub(super) fn scan(
+    pub(in crate::studio::sync) fn scan(
         &mut self,
         side: Side,
         session: &mut dyn DbSession,
@@ -260,7 +283,50 @@ impl Stage {
         Ok(total)
     }
 
-    pub(super) fn input_page(
+    pub(in crate::studio::sync) fn store_rows(
+        &mut self,
+        side: Side,
+        columns: &[ColumnMeta],
+        keys: &[String],
+        rows: Vec<Vec<Value>>,
+        operation: &OperationContext,
+    ) -> AppResult<()> {
+        let tx = self.db.transaction().map_err(db_error)?;
+        {
+            let sql = format!("INSERT INTO {}(key,row_json) VALUES(?1,?2)", side.table());
+            let mut insert = tx.prepare(&sql).map_err(db_error)?;
+            for row in rows {
+                operation.checkpoint()?;
+                let key = canonical_key(columns, &row, keys)?;
+                insert
+                    .execute(params![key, serde_json::to_string(&row).map_err(db_error)?])
+                    .map_err(db_error)?;
+            }
+        }
+        tx.commit().map_err(db_error)
+    }
+
+    pub(in crate::studio::sync) fn fingerprint(
+        &self,
+        operation: &OperationContext,
+    ) -> AppResult<u64> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        for side in [Side::Source, Side::Target] {
+            side.table().hash(&mut hash);
+            let sql = format!("SELECT key,row_json FROM {} ORDER BY key", side.table());
+            let mut statement = self.db.prepare(&sql).map_err(db_error)?;
+            let mut rows = statement.query([]).map_err(db_error)?;
+            while let Some(row) = rows.next().map_err(db_error)? {
+                operation.checkpoint()?;
+                row.get::<_, String>(0).map_err(db_error)?.hash(&mut hash);
+                row.get::<_, String>(1).map_err(db_error)?.hash(&mut hash);
+            }
+        }
+        Ok(hash.finish())
+    }
+
+    pub(in crate::studio::sync) fn input_page(
         &mut self,
         side: Side,
         after: &str,
@@ -283,7 +349,11 @@ impl Stage {
         Ok(rows)
     }
 
-    pub(super) fn get(&self, side: Side, key: &str) -> AppResult<Option<Vec<Value>>> {
+    pub(in crate::studio::sync) fn get(
+        &self,
+        side: Side,
+        key: &str,
+    ) -> AppResult<Option<Vec<Value>>> {
         let sql = format!("SELECT row_json FROM {} WHERE key=?1", side.table());
         let mut statement = self.db.prepare_cached(&sql).map_err(db_error)?;
         let text: Option<String> = statement
@@ -294,7 +364,7 @@ impl Stage {
             .transpose()
     }
 
-    pub(super) fn contains_source(&self, key: &str) -> AppResult<bool> {
+    pub(in crate::studio::sync) fn contains_source(&self, key: &str) -> AppResult<bool> {
         self.db
             .prepare_cached("SELECT EXISTS(SELECT 1 FROM source_rows WHERE key=?1)")
             .map_err(db_error)?
@@ -302,14 +372,18 @@ impl Stage {
             .map_err(db_error)
     }
 
-    pub(super) fn begin_plan_batch(&self) -> AppResult<()> {
+    pub(in crate::studio::sync) fn begin_plan_batch(&self) -> AppResult<()> {
         self.db.execute_batch("BEGIN").map_err(db_error)
     }
-    pub(super) fn end_plan_batch(&self) -> AppResult<()> {
+    pub(in crate::studio::sync) fn end_plan_batch(&self) -> AppResult<()> {
         self.db.execute_batch("COMMIT").map_err(db_error)
     }
 
-    pub(super) fn append_change(&self, change: &RowChange) -> AppResult<()> {
+    pub(in crate::studio::sync) fn append_change(
+        &self,
+        key: &str,
+        change: &RowChange,
+    ) -> AppResult<()> {
         #[derive(serde::Serialize)]
         struct StoredChange<'a> {
             kind: &'a str,
@@ -325,14 +399,44 @@ impl Stage {
         };
         let text = serde_json::to_string(&value).map_err(db_error)?;
         self.db
-            .prepare_cached("INSERT INTO changes(change_json) VALUES(?1)")
+            .prepare_cached("INSERT INTO changes(row_key,change_json) VALUES(?1,?2)")
             .map_err(db_error)?
-            .execute([text])
+            .execute([key, &text])
             .map_err(db_error)?;
         Ok(())
     }
 
-    pub(super) fn changes_page(&mut self, after: i64) -> AppResult<Vec<(i64, RowChange)>> {
+    pub(in crate::studio::sync) fn difference_page(
+        &self,
+        after: i64,
+        source: &[ColumnMeta],
+        target: &[ColumnMeta],
+    ) -> AppResult<Vec<crate::studio::database::RowDifference>> {
+        let mut stmt=self.db.prepare("SELECT json_extract(c.change_json,'$.kind'),s.row_json,t.row_json FROM changes c LEFT JOIN source_rows s ON s.key=c.row_key LEFT JOIN target_rows t ON t.key=c.row_key WHERE c.id>?1 ORDER BY c.id LIMIT 50").map_err(db_error)?;
+        let mut cursor = stmt.query([after]).map_err(db_error)?;
+        let mut differences = Vec::new();
+        while let Some(row) = cursor.next().map_err(db_error)? {
+            let fields = |idx, columns: &[ColumnMeta]| -> AppResult<_> {
+                let values: Option<String> = row.get(idx).map_err(db_error)?;
+                let Some(json) = values else {
+                    return Ok(Vec::new());
+                };
+                let values = serde_json::from_str::<Vec<Value>>(&json).map_err(db_error)?;
+                Ok(super::super::zip_values(columns, &values))
+            };
+            differences.push(crate::studio::database::RowDifference {
+                kind: row.get(0).map_err(db_error)?,
+                source: fields(1, source)?,
+                target: fields(2, target)?,
+            });
+        }
+        Ok(differences)
+    }
+
+    pub(in crate::studio::sync) fn changes_page(
+        &mut self,
+        after: i64,
+    ) -> AppResult<Vec<(i64, RowChange)>> {
         let mut statement = self
             .db
             .prepare_cached("SELECT id,change_json FROM changes WHERE id>?1 ORDER BY id LIMIT ?2")
@@ -422,7 +526,7 @@ fn keyset_sql(
     ))
 }
 
-pub(super) fn canonical_key(
+pub(in crate::studio::sync) fn canonical_key(
     columns: &[ColumnMeta],
     row: &[Value],
     names: &[String],
@@ -446,7 +550,10 @@ pub(super) fn canonical_key(
     serde_json::to_string(&values).map_err(db_error)
 }
 
-pub(super) fn canonical_value(column: &ColumnMeta, value: &Value) -> AppResult<Value> {
+pub(in crate::studio::sync) fn canonical_value(
+    column: &ColumnMeta,
+    value: &Value,
+) -> AppResult<Value> {
     if value.is_null() {
         return Ok(Value::Null);
     }

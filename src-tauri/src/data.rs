@@ -551,7 +551,7 @@ fn stable_sort(sorts: &[SortSpec], columns: &[ColumnMeta]) -> Vec<SortSpec> {
     stable
 }
 
-fn compile_change(
+pub(crate) fn compile_change(
     engine: Engine,
     database: &str,
     schema: &str,

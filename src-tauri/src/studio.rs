@@ -13,6 +13,7 @@ mod query_tools;
 mod read_batches;
 mod storage;
 mod sync;
+pub(crate) use sync::database;
 mod table_data;
 #[cfg(test)]
 mod tests;

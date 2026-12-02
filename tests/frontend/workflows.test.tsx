@@ -20,7 +20,8 @@ vi.mock("../../src/api", async (importOriginal) => {
     reconnectQuerySession: vi.fn(async () => "tab:" + crypto.randomUUID()), closeQuerySession: vi.fn().mockResolvedValue(undefined), executeSql: vi.fn(), exportSqlCsv: vi.fn(), exportTableCsv: vi.fn(),
     aiSettings: vi.fn(), saveAiSettings: vi.fn(),
     createOperation: vi.fn(), operationStatus: vi.fn(), cancelOperation: vi.fn(), releaseOperation: vi.fn(),
-    syncRows: vi.fn(), transferRows: vi.fn(),
+    syncRows: vi.fn(), transferRows: vi.fn(), compareDatabase: vi.fn(), applyDatabaseSync: vi.fn(),
+    releaseSyncPreview: vi.fn().mockResolvedValue(undefined), databaseDiffPage: vi.fn().mockResolvedValue([]),
   }, pickSaveCsv: vi.fn() };
 });
 // These adapters isolate the panel workflows from Monaco/WebView and specialist cell editors.
@@ -514,6 +515,29 @@ it("关闭运行中的查询标签会确认取消，并等后台返回后再移�
 });
 
 
+it("按库同步先预览，同步请求只提交已勾选的表和建表语句", async () => {
+  useConnectionStore.setState({ profiles: [{ ...profile, id: "source", name: "源连接" }, { ...profile, id: "target", name: "目标连接" }] });
+  const row = { table: "orders", status: "missing", targetExists: false, notes: [], dependencies: [], inserted: 2, updated: 0, targetOnly: 0, statements: [{ id: "create-orders", kind: "create-table", sql: "CREATE TABLE orders(id INT PRIMARY KEY)", warning: false }] };
+  vi.mocked(api.compareDatabase).mockResolvedValueOnce({ previewId: "database-preview", tables: [row, { ...row, table: "products", statements: [], status: "different" }] });
+  vi.mocked(api.applyDatabaseSync).mockResolvedValueOnce([{ table: "orders", status: "done", stages: ["create-table", "写入数据"], committedRows: 2, message: "" }]);
+  mount(<DataSync />);
+  await choose("源连接", "源连接 · PostgreSQL");
+  await choose("目标连接", "目标连接 · PostgreSQL");
+  expect(screen.queryByLabelText("源表")).toBeNull();
+  const compare = screen.getByRole("button", { name: "开始比对" });
+  await waitFor(() => expect(compare).toBeEnabled());
+  fireEvent.click(compare);
+  expect(await screen.findByLabelText("同步 orders")).toBeChecked();
+  fireEvent.click(screen.getByLabelText("同步 products"));
+  expect(api.applyDatabaseSync).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "同步所选表（1）" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog).toHaveTextContent("建表 1 张，插入 2 行");
+  fireEvent.click(within(dialog).getByRole("button", { name: "确认执行" }));
+  await waitFor(() => expect(api.applyDatabaseSync).toHaveBeenCalledWith("database-preview", [{ table: "orders", statementIds: ["create-orders"] }], false, expect.any(String)));
+  expect((await screen.findAllByText("已完成")).length).toBeGreaterThan(0);
+});
+
 it("同步界面把操作ID传给后台，取消中锁住目标并保留部分提交说明", async () => {
   useConnectionStore.setState({ profiles: [{ ...profile, id: "source", name: "源连接" }, { ...profile, id: "target", name: "目标连接" }] });
   const pending = deferred<{ inserted: number; updated: number; deleted: number; truncated: boolean; note: string }>();
@@ -524,6 +548,7 @@ it("同步界面把操作ID传给后台，取消中锁住目标并保留部分�
   vi.mocked(api.operationStatus).mockResolvedValue(operation);
   vi.mocked(api.cancelOperation).mockResolvedValueOnce({ ...operation, cancelRequested: true });
   mount(<DataSync />);
+  fireEvent.click(screen.getByRole("button", { name: "手动选择表" }));
   await choose("源连接", "源连接 · PostgreSQL");
   await choose("目标连接", "目标连接 · PostgreSQL");
   await waitFor(() => expect(api.listTables).toHaveBeenCalled());

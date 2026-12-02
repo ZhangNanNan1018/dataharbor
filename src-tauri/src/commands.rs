@@ -423,6 +423,45 @@ pub async fn import_table_file(
 }
 
 #[tauri::command]
+pub async fn compare_database(
+    app: tauri::AppHandle,
+    request: crate::studio::database::DatabaseSyncRequest,
+    mode: crate::studio::database::SyncMode,
+    operation_id: Option<String>,
+) -> AppResult<crate::studio::database::DatabaseComparison> {
+    run_operation(app, operation_id, move |state, op| {
+        crate::studio::database::compare(state, request.into(), mode, op)
+    }).await
+}
+
+#[tauri::command]
+pub async fn database_diff_page(
+    app: tauri::AppHandle, preview_id: String, table: String, page: u32,
+) -> AppResult<Vec<crate::studio::database::RowDifference>> {
+    run_blocking(move || crate::studio::database::page(&app.state::<AppState>(), &preview_id, &table, page)).await
+}
+
+#[tauri::command]
+pub async fn apply_database_sync(
+    app: tauri::AppHandle, preview_id: String,
+    selections: Vec<crate::studio::database::TableSelection>,
+    delete_missing: bool, operation_id: Option<String>,
+) -> AppResult<Vec<crate::studio::database::TableOutcome>> {
+    run_operation(app, operation_id, move |state, op| {
+        crate::studio::database::apply(state, &preview_id, selections, delete_missing, op)
+    }).await
+}
+
+#[tauri::command]
+pub async fn release_sync_preview(app: tauri::AppHandle, preview_id: String) -> AppResult<()> {
+    run_blocking(move || {
+        let preview = app.state::<AppState>().sync_previews.lock().unwrap().remove(&preview_id);
+        drop(preview);
+        Ok(())
+    }).await
+}
+
+#[tauri::command]
 pub async fn diff_structure(
     app: tauri::AppHandle,
     request: crate::studio::PairRequest,

@@ -34,6 +34,7 @@ mod tunnel;
 mod server_tests;
 
 use commands::{
+    compare_database, database_diff_page, apply_database_sync, release_sync_preview,
     create_operation, operation_status, cancel_operation, release_operation, reconnect_query_session, close_query_session, list_run_history,
     ai_ask, ai_settings, analyze_schema, app_info, backup_sql, bind_sql, commit_changes, connect,
     create_sample_database, data_dictionary, delete_connection, delete_dashboard, delete_favorite, edit_connection_group,
@@ -116,6 +117,10 @@ pub fn run() {
             er_diagram,
             export_table_file,
             import_table_file,
+            compare_database,
+            database_diff_page,
+            apply_database_sync,
+            release_sync_preview,
             diff_structure,
             transfer_rows,
             sync_rows,

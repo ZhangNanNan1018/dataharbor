@@ -19,9 +19,11 @@ pub struct FkSnap {
     pub columns: Vec<String>,
     pub ref_table: String,
     pub ref_columns: Vec<String>,
+    pub on_delete: String,
+    pub on_update: String,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ObjectSnap {
     pub columns: Vec<ColumnMeta>,
     pub indexes: Vec<IndexSnap>,
@@ -46,6 +48,7 @@ fn composite_key(parts: &[String]) -> String {
 
 pub fn diff_objects(
     engine: Engine,
+    scope: (&str, &str),
     qualified: &str,
     source: &ObjectSnap,
     target: &ObjectSnap,
@@ -205,7 +208,16 @@ pub fn diff_objects(
             push(
                 &mut statements,
                 "drop-index",
-                format!("DROP INDEX {name};"),
+                match engine {
+                    Engine::Mysql | Engine::Mariadb | Engine::Mssql => {
+                        format!("DROP INDEX {name} ON {qualified};")
+                    }
+                    _ => format!(
+                        "DROP INDEX {};",
+                        crate::sqlutil::qualified_name(engine, scope.0, scope.1, &index.name)
+                            .unwrap_or(name)
+                    ),
+                },
                 true,
             );
         } else {
@@ -214,12 +226,18 @@ pub fn diff_objects(
     }
 
     for fk in &source.foreign_keys {
-        let same = target.foreign_keys.iter().any(|item| {
+        let existing = target.foreign_keys.iter().find(|item| {
             item.ref_table.eq_ignore_ascii_case(&fk.ref_table)
                 && item.columns == fk.columns
                 && item.ref_columns == fk.ref_columns
         });
-        if same {
+        if let Some(existing) = existing {
+            if existing.on_delete != fk.on_delete || existing.on_update != fk.on_update {
+                notes.push(format!(
+                    "外键 {} 更新或删除时的引用动作不同，需要调整现有约束",
+                    fk.name
+                ));
+            }
             continue;
         }
         let cols = fk
@@ -234,11 +252,21 @@ pub fn diff_objects(
             .map(|column| quote_ident(engine, column).unwrap_or_else(|_| column.clone()))
             .collect::<Vec<_>>()
             .join(", ");
-        let ref_table = quote_ident(engine, &fk.ref_table).unwrap_or_else(|_| fk.ref_table.clone());
+        let ref_table = crate::sqlutil::qualified_name(engine, scope.0, scope.1, &fk.ref_table)
+            .unwrap_or_else(|_| fk.ref_table.clone());
         let name = quote_ident(engine, &fk.name).unwrap_or_else(|_| fk.name.clone());
+        let mut actions = String::new();
+        for (event, action) in [("DELETE", &fk.on_delete), ("UPDATE", &fk.on_update)] {
+            if matches!(
+                action.as_str(),
+                "CASCADE" | "RESTRICT" | "SET NULL" | "SET DEFAULT"
+            ) {
+                actions.push_str(&format!(" ON {event} {action}"));
+            }
+        }
         let sql = match engine {
             Engine::Sqlite => format!("-- SQLite 外键 {name} 需要重建表才能添加"),
-            _ => format!("ALTER TABLE {qualified} ADD CONSTRAINT {name} FOREIGN KEY ({cols}) REFERENCES {ref_table} ({refs});"),
+            _ => format!("ALTER TABLE {qualified} ADD CONSTRAINT {name} FOREIGN KEY ({cols}) REFERENCES {ref_table} ({refs}){actions};"),
         };
         push(&mut statements, "add-fk", sql, engine == Engine::Sqlite);
     }
@@ -298,6 +326,8 @@ mod tests {
                 columns: vec!["author_id".into()],
                 ref_table: "authors".into(),
                 ref_columns: vec!["id".into()],
+                on_delete: String::new(),
+                on_update: String::new(),
             }],
             view_sql: None,
         };
@@ -315,6 +345,7 @@ mod tests {
         };
         let (statements, _) = diff_objects(
             Engine::Postgres,
+            ("db", "public"),
             "\"public\".\"books\"",
             &source,
             &target,
@@ -351,8 +382,14 @@ mod tests {
             columns: vec![col("id", "INTEGER", true), col("extra", "TEXT", false)],
             ..ObjectSnap::default()
         };
-        let (statements, notes) =
-            diff_objects(Engine::Sqlite, "\"books\"", &source, &target, false);
+        let (statements, notes) = diff_objects(
+            Engine::Sqlite,
+            ("main", "main"),
+            "\"books\"",
+            &source,
+            &target,
+            false,
+        );
         assert!(statements.iter().all(|item| item.kind != "drop-column"));
         assert!(notes.iter().any(|note| note.contains("extra")));
     }
@@ -364,12 +401,33 @@ mod tests {
             columns: vec![col("a", "TEXT", false)],
             ..ObjectSnap::default()
         };
-        let (before, _) = diff_objects(Engine::Sqlite, "\"items\"", &source, &target, false);
+        let (before, _) = diff_objects(
+            Engine::Sqlite,
+            ("main", "main"),
+            "\"items\"",
+            &source,
+            &target,
+            false,
+        );
         source.columns.insert(0, col("new_first", "INTEGER", false));
-        let (reordered, _) = diff_objects(Engine::Sqlite, "\"items\"", &source, &target, false);
+        let (reordered, _) = diff_objects(
+            Engine::Sqlite,
+            ("main", "main"),
+            "\"items\"",
+            &source,
+            &target,
+            false,
+        );
         assert_eq!(before[0].id, reordered[1].id);
         assert_ne!(before[0].id, reordered[0].id);
-        let (other_table, _) = diff_objects(Engine::Sqlite, "\"other\"", &source, &target, false);
+        let (other_table, _) = diff_objects(
+            Engine::Sqlite,
+            ("main", "main"),
+            "\"other\"",
+            &source,
+            &target,
+            false,
+        );
         assert_ne!(reordered[1].id, other_table[1].id);
     }
 }

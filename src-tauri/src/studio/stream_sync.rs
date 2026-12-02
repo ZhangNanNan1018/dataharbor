@@ -14,7 +14,7 @@ use crate::studio::types::{PairRequest, SyncResult};
 use serde_json::Value;
 
 #[path = "scan_stage.rs"]
-mod stage;
+pub(super) mod stage;
 use stage::{canonical_value, Relation, Side, Stage};
 
 pub(super) fn supports_pair(state: &AppState, request: &PairRequest) -> AppResult<bool> {
@@ -262,7 +262,7 @@ fn run_with_hook(
     Ok(committed)
 }
 
-fn build_plan(
+pub(super) fn build_plan(
     staging: &mut Stage,
     source: &[ColumnMeta],
     target: &[ColumnMeta],
@@ -334,7 +334,7 @@ fn build_plan(
                 })
             };
             if let Some(change) = change {
-                staging.append_change(&change)?;
+                staging.append_change(key,&change)?;
             }
             completed += 1;
         }
@@ -360,7 +360,7 @@ fn build_plan(
             for (key, row) in &page {
                 operation.checkpoint()?;
                 if delete_missing && !staging.contains_source(key)? {
-                    staging.append_change(&RowChange {
+                    staging.append_change(key,&RowChange {
                         kind: "delete".into(),
                         pk: pk_values(keys, target, row),
                         original: Some(zip_values(target, row)),
@@ -410,7 +410,7 @@ fn equivalent_row(
     Ok(true)
 }
 
-fn preflight(
+pub(super) fn preflight(
     staging: &mut Stage,
     engine: Engine,
     request: &PairRequest,

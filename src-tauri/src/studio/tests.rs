@@ -15,6 +15,9 @@ use crate::models::{Engine, ExecuteSqlRequest, SaveConnectionRequest};
 use crate::query::execute_sql;
 use crate::state::AppState;
 
+#[path = "database_sync_tests.rs"]
+mod database_sync_tests;
+
 struct Fixture {
     state: AppState,
     directory: PathBuf,

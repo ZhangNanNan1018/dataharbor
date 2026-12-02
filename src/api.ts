@@ -1,7 +1,7 @@
 import type { CommandName, CommitRequest, ExportTableRequest, ExportSqlRequest, ImportCsvRequest, ExecuteSqlRequest, RunRecord, AiAskRequest, AiSettingsPublic as AiSettings, AiSettingsRequest, BackupRequest, Dashboard, DataModel, DebugCell, DebugReport, DebugSnapshot, DiffResult, ErGraph, Favorite, FileExportResult, ForeignKeyRef, GridResult, Job, MailSettings, ObjectRef, OperationSnapshot, PairRequest, PlanNode, RestoreRequest, Snippet, SyncResult, SyncStatement } from "./generated/contracts";
 export type { RunRecord, AiAskRequest, AiSettings, AiSettingsRequest, BackupRequest, Dashboard, DataModel, DebugCell, DebugReport, DebugSnapshot, DiffResult, ErGraph, Favorite, FileExportResult, ForeignKeyRef, GridResult, Job, MailSettings, ObjectRef, OperationSnapshot, PairRequest, PlanNode, RestoreRequest, Snippet, SyncResult, SyncStatement };
 import { invoke } from "@tauri-apps/api/core";
-import type { GroupEdit } from "./generated/contracts";
+import type { GroupEdit, DatabaseSyncRequest, DatabaseComparison, TableSelection, TableOutcome, SyncMode, RowDifference } from "./generated/contracts";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
   AppInfo,
@@ -100,6 +100,10 @@ export const api = {
   erDiagram: (request: ObjectRef) => call<ErGraph>("er_diagram", { request }),
   exportTableFile: (request: FileTransferRequest, operationId?: string) => call<FileExportResult>("export_table_file", { request, operationId }),
   importTableFile: (request: FileTransferRequest, operationId?: string) => call<number>("import_table_file", { request, operationId }),
+  compareDatabase: (request: DatabaseSyncRequest, mode: SyncMode, operationId: string) => call<DatabaseComparison>("compare_database", { request, mode, operationId }),
+  databaseDiffPage: (previewId: string, table: string, page: number) => call<RowDifference[]>("database_diff_page", { previewId, table, page }),
+  applyDatabaseSync: (previewId: string, selections: TableSelection[], deleteMissing: boolean, operationId: string) => call<TableOutcome[]>("apply_database_sync", { previewId, selections, deleteMissing, operationId }),
+  releaseSyncPreview: (previewId: string) => call<void>("release_sync_preview", { previewId }),
   diffStructure: (request: PairRequest) => call<DiffResult>("diff_structure", { request }),
   transferRows: (request: PairRequest, operationId?: string) => call<SyncResult>("transfer_rows", { request, operationId }),
   syncRows: (request: PairRequest, operationId?: string) => call<SyncResult>("sync_rows", { request, operationId }),

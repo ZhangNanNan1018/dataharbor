@@ -84,7 +84,7 @@ struct InterruptSlot {
 }
 struct Inner {
     journal: Mutex<Option<crate::run_history::RunLease>>,
-    reported_failure: Mutex<Option<String>>,
+    reported_failure: Mutex<Option<AppError>>,
     progress: Mutex<OperationSnapshot>,
     cancelled: AtomicBool,
     interrupt: Mutex<InterruptSlot>,
@@ -191,11 +191,16 @@ impl OperationContext {
         }
     }
     pub fn report_failure(&self, message: String) {
+        self.report_result_error(AppError::msg(message));
+    }
+
+    /// Preserve per-table results while recording the terminal state of a batch job.
+    pub(crate) fn report_result_error(&self, error: AppError) {
         *self
             .inner
             .reported_failure
             .lock()
-            .unwrap_or_else(|p| p.into_inner()) = Some(message);
+            .unwrap_or_else(|p| p.into_inner()) = Some(error);
     }
 
     pub fn bind_interrupt(&self, handle: Option<CancelHandle>) -> AppResult<InterruptGuard> {
@@ -318,9 +323,10 @@ impl OperationContext {
                     .unwrap_or_else(|p| p.into_inner())
                     .as_ref()
                 {
-                    state.status = "failed".into();
-                    state.phase = "失败".into();
-                    state.message = error.clone();
+                    let cancelled = matches!(error, AppError::Cancelled { .. });
+                    state.status = if cancelled { "cancelled" } else { "failed" }.into();
+                    state.phase = if cancelled { "已取消" } else { "失败" }.into();
+                    state.message = error.to_string();
                 } else {
                     state.status = "succeeded".into();
                     state.phase = "已完成".into();

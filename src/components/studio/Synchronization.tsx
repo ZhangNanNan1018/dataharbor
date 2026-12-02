@@ -1,4 +1,5 @@
 import { App, Alert, Button, Space, Switch } from "antd";
+import { DatabaseSync } from "./DatabaseSync";
 import { useState } from "react";
 import { api, type SyncResult } from "../../api";
 import { useLongOperation } from "../../operations";
@@ -23,7 +24,10 @@ function changesExistingStructure(statement: { kind: string }) {
   return statement.kind.startsWith("drop-") || statement.kind === "modify" || statement.kind === "view";
 }
 
-export function StructureSync() {
+export function StructureSync() { return <DatabaseSync mode="structure" manual={<ManualStructureSync />} />; }
+export function DataSync() { return <DatabaseSync mode="data" manual={<ManualDataSync />} />; }
+
+function ManualStructureSync() {
   const { message } = App.useApp();
   const [source, setSource] = useState({ id: "", database: "", schema: "", table: "" });
   const [target, setTarget] = useState({ id: "", database: "", schema: "", table: "" });
@@ -101,7 +105,7 @@ export function StructureSync() {
   );
 }
 
-export function DataSync() {
+function ManualDataSync() {
   const [source, setSource] = useState({ id: "", database: "", schema: "", table: "" });
   const [target, setTarget] = useState({ id: "", database: "", schema: "", table: "" });
   const [deleteMissing, setDeleteMissing] = useState(false);

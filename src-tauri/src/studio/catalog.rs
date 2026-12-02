@@ -222,7 +222,7 @@ pub(super) fn object_snap(
     })
 }
 
-fn load_indexes(
+pub(super) fn load_indexes(
     state: &AppState,
     id: &str,
     database: &str,
@@ -240,7 +240,7 @@ fn load_indexes(
             let schema_name = if schema.is_empty() { "public" } else { schema };
             let schema_lit = sql_literal(engine, &JsonValue::String(schema_name.to_string()))?;
             let table_lit = sql_literal(engine, &JsonValue::String(table.to_string()))?;
-            format!("SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = {schema_lit} AND tablename = {table_lit}")
+            format!("SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = {schema_lit} AND tablename = {table_lit} AND indexname NOT IN (SELECT i.relname FROM pg_class i JOIN pg_index x ON x.indexrelid=i.oid JOIN pg_namespace n ON n.oid=i.relnamespace WHERE n.nspname={schema_lit} AND x.indisprimary) ORDER BY indexname")
         }
         Engine::Sqlite => {
             let quoted = quote_ident(Engine::Sqlite, table)?;
@@ -248,11 +248,12 @@ fn load_indexes(
         }
         Engine::Mssql => format!(
             "SELECT i.name, c.name, i.is_unique FROM sys.indexes i JOIN sys.index_columns ic ON i.object_id = ic.object_id AND i.index_id = ic.index_id JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id WHERE i.object_id = OBJECT_ID({}) AND i.is_primary_key = 0 AND i.name IS NOT NULL ORDER BY i.name, ic.key_ordinal",
-            sql_literal(engine, &JsonValue::String(table.to_string()))?
+            sql_literal(engine, &JsonValue::String(crate::sqlutil::qualified_name(engine,database,schema,table)?))?
         ),
         _ => return Ok(Vec::new()),
     };
-    let outcome = state.with_session(id, |session| session.execute(database, &sql, Some(400)))?;
+    let outcome = state.with_session(id, |session| session.execute(database, &sql, None))?;
+    if outcome.truncated { return Err(AppError::msg("索引目录未完整读取")); }
     let mut indexes: Vec<IndexSnap> = Vec::new();
     if engine == Engine::Postgres {
         for row in outcome.rows {
@@ -278,7 +279,7 @@ fn load_indexes(
             }
             let info = state.with_session(id, |session| {
                 let quoted = quote_ident(Engine::Sqlite, &name)?;
-                session.execute(database, &format!("PRAGMA index_info({quoted})"), Some(32))
+                session.execute(database, &format!("PRAGMA index_info({quoted})"), None)
             })?;
             let columns = info
                 .rows
@@ -340,23 +341,11 @@ pub fn foreign_keys(
 ) -> AppResult<Vec<ForeignKeyRef>> {
     let engine = engine_of(state, id)?;
     let keys = load_fks(state, id, database, schema, table, engine)?;
-    Ok(keys
-        .into_iter()
-        .filter_map(|item| {
-            let column = item.columns.first().cloned().unwrap_or_default();
-            let ref_column = item.ref_columns.first().cloned().unwrap_or_default();
-            if column.is_empty() || item.ref_table.is_empty() || ref_column.is_empty() {
-                None
-            } else {
-                Some(ForeignKeyRef {
-                    column,
-                    ref_schema: schema.to_string(),
-                    ref_table: item.ref_table,
-                    ref_column,
-                })
-            }
+    Ok(keys.into_iter().flat_map(|fk| {
+        fk.columns.into_iter().zip(fk.ref_columns).map(move |(column,ref_column)| ForeignKeyRef {
+            column,ref_column,ref_schema:schema.to_owned(),ref_table:fk.ref_table.clone(),
         })
-        .collect())
+    }).filter(|fk| !fk.column.is_empty() && !fk.ref_column.is_empty()).collect())
 }
 
 pub fn reference_rows(
@@ -398,55 +387,29 @@ pub fn reference_rows(
     })
 }
 
-fn load_fks(
-    state: &AppState,
-    id: &str,
-    database: &str,
-    schema: &str,
-    table: &str,
-    engine: Engine,
+pub(super) fn load_fks(
+    state:&AppState, id:&str, database:&str, schema:&str, table:&str, engine:Engine,
 ) -> AppResult<Vec<FkSnap>> {
-    if engine == Engine::Sqlite {
-        let quoted = quote_ident(Engine::Sqlite, table)?;
-        let outcome = state.with_read_session(id, database, |session| {
-            session.execute(
-                database,
-                &format!("PRAGMA foreign_key_list({quoted})"),
-                Some(100),
-            )
-        })?;
-        return Ok(outcome
-            .rows
-            .into_iter()
-            .map(|row| FkSnap {
-                name: format!("fk_{}", cell_string(row.get(2))),
-                columns: vec![cell_string(row.get(3))],
-                ref_table: cell_string(row.get(2)),
-                ref_columns: vec![cell_string(row.get(4))],
-            })
-            .filter(|item| !item.ref_table.is_empty())
-            .collect());
-    }
-    let Some(sql) = fk_query(engine, database, schema) else {
-        return Ok(Vec::new());
+    let lit=|v:&str|sql_literal(engine,&JsonValue::String(v.into()));
+    let name=lit(table)?;
+    // Keep composite constraints together and preserve the database's key order.
+    let sql=match engine {
+        Engine::Sqlite=>format!("SELECT id,\"from\",\"table\",\"to\",on_delete,on_update FROM pragma_foreign_key_list({name}) ORDER BY id,seq"),
+        Engine::Mysql|Engine::Mariadb=>format!("SELECT k.CONSTRAINT_NAME,k.COLUMN_NAME,k.REFERENCED_TABLE_NAME,k.REFERENCED_COLUMN_NAME,r.DELETE_RULE,r.UPDATE_RULE FROM information_schema.KEY_COLUMN_USAGE k JOIN information_schema.REFERENTIAL_CONSTRAINTS r ON r.CONSTRAINT_SCHEMA=k.TABLE_SCHEMA AND r.TABLE_NAME=k.TABLE_NAME AND r.CONSTRAINT_NAME=k.CONSTRAINT_NAME WHERE k.TABLE_SCHEMA={} AND k.TABLE_NAME={name} AND k.REFERENCED_TABLE_NAME IS NOT NULL ORDER BY k.CONSTRAINT_NAME,k.ORDINAL_POSITION",lit(database)?),
+        Engine::Postgres=>format!("SELECT f.conname,a.attname,p.relname,b.attname,CASE f.confdeltype WHEN 'c' THEN 'CASCADE' WHEN 'r' THEN 'RESTRICT' WHEN 'n' THEN 'SET NULL' WHEN 'd' THEN 'SET DEFAULT' ELSE 'NO ACTION' END,CASE f.confupdtype WHEN 'c' THEN 'CASCADE' WHEN 'r' THEN 'RESTRICT' WHEN 'n' THEN 'SET NULL' WHEN 'd' THEN 'SET DEFAULT' ELSE 'NO ACTION' END FROM pg_constraint f JOIN pg_class t ON t.oid=f.conrelid JOIN pg_namespace n ON n.oid=t.relnamespace JOIN pg_class p ON p.oid=f.confrelid CROSS JOIN LATERAL unnest(f.conkey,f.confkey) WITH ORDINALITY AS k(l,r,pos) JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=k.l JOIN pg_attribute b ON b.attrelid=p.oid AND b.attnum=k.r WHERE f.contype='f' AND n.nspname={} AND t.relname={name} ORDER BY f.conname,k.pos",lit(if schema.is_empty(){"public"}else{schema})?),
+        Engine::Mssql=>format!("SELECT fk.name,COL_NAME(k.parent_object_id,k.parent_column_id),OBJECT_NAME(k.referenced_object_id),COL_NAME(k.referenced_object_id,k.referenced_column_id),fk.delete_referential_action_desc,fk.update_referential_action_desc FROM sys.foreign_keys fk JOIN sys.foreign_key_columns k ON fk.object_id=k.constraint_object_id WHERE OBJECT_SCHEMA_NAME(fk.parent_object_id)={} AND OBJECT_NAME(fk.parent_object_id)={name} ORDER BY fk.name,k.constraint_column_id",lit(if schema.is_empty(){"dbo"}else{schema})?),
+        Engine::Oracle|Engine::Dameng=>format!("SELECT c.constraint_name,a.column_name,p.table_name,b.column_name,c.delete_rule,'NO ACTION' FROM all_constraints c JOIN all_cons_columns a ON a.owner=c.owner AND a.constraint_name=c.constraint_name JOIN all_constraints p ON p.owner=c.r_owner AND p.constraint_name=c.r_constraint_name JOIN all_cons_columns b ON b.owner=p.owner AND b.constraint_name=p.constraint_name AND b.position=a.position WHERE c.constraint_type='R' AND c.owner={} AND c.table_name={name} ORDER BY c.constraint_name,a.position",lit(schema)?),
+        _=>return Ok(Vec::new()),
     };
-    let outcome = state.with_read_session(id, database, |session| session.execute(database, &sql, Some(500)))?;
-    Ok(outcome
-        .rows
-        .into_iter()
-        .filter(|row| cell_string(row.first()).eq_ignore_ascii_case(table))
-        .map(|row| FkSnap {
-            name: format!(
-                "fk_{}_{}",
-                cell_string(row.first()),
-                cell_string(row.get(1))
-            ),
-            columns: vec![cell_string(row.get(1))],
-            ref_table: cell_string(row.get(2)),
-            ref_columns: vec![cell_string(row.get(3))],
-        })
-        .filter(|item| !item.columns[0].is_empty() && !item.ref_table.is_empty())
-        .collect())
+    let outcome=state.with_read_session(id,database,|s|s.execute(database,&sql,None))?;
+    if outcome.truncated {return Err(AppError::msg("外键目录未完整读取"));}
+    let mut keys=std::collections::BTreeMap::new();
+    for row in outcome.rows {
+        let name=cell_string(row.first());
+        let fk=keys.entry(name.clone()).or_insert_with(||FkSnap{name,columns:Vec::new(),ref_table:cell_string(row.get(2)),ref_columns:Vec::new(),on_delete:cell_string(row.get(4)).replace('_'," "),on_update:cell_string(row.get(5)).replace('_'," ")});
+        fk.columns.push(cell_string(row.get(1))); fk.ref_columns.push(cell_string(row.get(3)));
+    }
+    Ok(keys.into_values().collect())
 }
 
 fn load_view_sql(

@@ -22,6 +22,7 @@ pub(crate) use sessions::{IsolatedSession, Transport};
 use sessions::{ConnectionLocks, QuerySessions, SessionSlot};
 
 pub struct AppState {
+    pub(crate) sync_previews: Mutex<HashMap<String, crate::studio::database::SavedPreview>>,
     pub(crate) operations: crate::operations::OperationManager,
     pub(crate) history: crate::run_history::RunHistory,
     config_dir: PathBuf,
@@ -55,6 +56,7 @@ impl AppState {
         let profiles = store::load_profiles(&dir)?;
         drop(store_guard);
         Ok(Self {
+            sync_previews: Mutex::new(HashMap::new()),
             operations: crate::operations::OperationManager::default(),
             history: crate::run_history::RunHistory::open(dir.join("runs"))?,
             config_dir: dir,

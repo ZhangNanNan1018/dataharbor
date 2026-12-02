@@ -55,6 +55,14 @@ fn typescript_contracts_match_rust() {
     emit!(crate::studio::types::FileExportResult);
     emit!(crate::studio::types::FileImportRequest);
     emit!(crate::studio::types::PairRequest);
+    emit!(crate::studio::database::SyncScope);
+    emit!(crate::studio::database::DatabaseSyncRequest);
+    emit!(crate::studio::database::SyncMode);
+    emit!(crate::studio::database::TableComparison);
+    emit!(crate::studio::database::DatabaseComparison);
+    emit!(crate::studio::database::TableSelection);
+    emit!(crate::studio::database::TableOutcome);
+    emit!(crate::studio::database::RowDifference);
     emit!(crate::studio::types::DiffResult);
     emit!(crate::studio::types::SyncResult);
     emit!(crate::studio::types::BackupRequest);

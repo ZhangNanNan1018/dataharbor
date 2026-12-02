@@ -20,6 +20,9 @@ mod type_mapping;
 #[path = "stream_sync.rs"]
 mod streaming;
 
+#[path = "database_sync.rs"]
+pub(crate) mod database;
+
 pub fn diff_structure(state: &AppState, request: &PairRequest) -> AppResult<DiffResult> {
     if request.apply && request.selected_ids.is_empty() {
         return Err(AppError::msg(
@@ -58,6 +61,7 @@ pub fn diff_structure(state: &AppState, request: &PairRequest) -> AppResult<Diff
     )?;
     let (mut statements, mut notes) = catalogdiff::diff_objects(
         target_engine,
+        (&request.target_database, &request.target_schema),
         &target_name,
         &source,
         &target,
