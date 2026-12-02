@@ -68,7 +68,9 @@ npm run tauri dev
 npm run tauri build
 ```
 
-分发前先执行 `cd src-tauri && cargo fetch --locked`，返回根目录运行 `npm run licenses` 更新随安装包附带的第三方授权。依赖源需先缓存，授权生成过程离线执行。GitHub 手动安装包工作流会完成这些步骤并上传预览产物。
+分发前先执行 `cd src-tauri && cargo fetch --locked`，返回根目录运行 `npm run licenses` 更新随安装包附带的第三方授权。依赖源需先缓存，授权生成过程离线执行。
+
+每次推送到 `main`，GitHub Actions 都会自动测试并打包 Windows、macOS 和 Linux 版本。打开对应的 **Build installers** 运行，在 **Artifacts** 中下载各平台的安装包，保留期为 14 天。
 
 通过 GitHub 发布时，打开 [Build installers](https://github.com/ZhangNanNan1018/dataharbor/actions/workflows/package.yml)，点击 **Run workflow**，选择待发布的分支，勾选 **Create a GitHub Release draft with the installers** 并运行。三个平台都成功后，工作流会按应用版本（如 `v0.1.5`）创建草稿并附上安装包。在 [Releases](https://github.com/ZhangNanNan1018/dataharbor/releases) 核对附件和说明后，点击 **Publish release** 公开下载。
 

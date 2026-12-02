@@ -1,6 +1,8 @@
 name: Build installers
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       draft_release:
@@ -53,7 +55,7 @@ jobs:
           retention-days: 14
 
   release:
-    if: inputs.draft_release
+    if: github.event_name == 'workflow_dispatch' && inputs.draft_release
     needs: package
     runs-on: ubuntu-latest
     permissions:
